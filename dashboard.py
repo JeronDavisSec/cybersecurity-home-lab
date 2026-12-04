@@ -49,9 +49,56 @@ SUCCESS_PATTERN = re.compile(
     r"Accepted (?:password|publickey) for (\S+) from ([0-9A-Fa-f:.]+)"
 )
 
-uploaded_file = st.file_uploader("Upload an SSH authentication log", type=["log", "txt"])
-threshold = st.sidebar.slider("Failed-login alert threshold", 3, 20, 5)
+st.sidebar.html("""
+<div style="padding:12px 0 20px;">
+    <div style="color:#31D7C0;
+        font-size:30px;font-weight:800;
+        letter-spacing:4px;">
+        SENTINEL
+    </div>
 
+    <div style="color:#94A3B8;
+        font-size:10px;letter-spacing:2px;">
+        SECURITY OPERATIONS CENTER
+    </div>
+
+    <hr style="border:0;border-top:1px solid #2A405A;
+        margin:20px 0;">
+
+    <div style="color:#31D7C0;font-size:12px;
+        font-weight:600;">
+        ● DASHBOARD ONLINE
+    </div>
+
+    <div style="color:#64748B;font-size:11px;
+        margin-top:6px;">
+        JERONDAVISSEC / SECURITY LAB
+    </div>
+</div>
+""")
+st.sidebar.markdown("### OPERATIONS")
+
+st.sidebar.radio(
+    "Navigation",
+    [
+        "🏠 Overview",
+        "🌐 Threat Monitoring",
+        "🔎 Incident Investigation",
+        "📋 Authentication Logs",
+        "🛡️ System Audit"
+    ],
+    label_visibility="collapsed",
+    key="soc_navigation"
+)
+
+st.sidebar.divider()
+st.sidebar.markdown("### DETECTION SETTINGS")
+threshold = st.sidebar.slider("Failed-login alert threshold", 3, 20, 5)
+with st.sidebar.expander("📂 Log Management", expanded=False):
+    uploaded_file = st.file_uploader(
+        "Upload SSH authentication log",
+        type=["log", "txt"]
+    )
 if uploaded_file:
     lines = uploaded_file.getvalue().decode("utf-8", errors="replace").splitlines()
     source_name = uploaded_file.name
@@ -149,6 +196,20 @@ map_col, clock_col = st.columns([3, 1])
 
 with map_col:
     threat_map = go.Figure()
+        # Threat hotspot glow effect
+    threat_map.add_trace(go.Scattergeo(
+        lat=[40.71, 51.50, 50.11, 19.07, 35.68, 1.35, -23.55],
+        lon=[-74.00, -0.12, 8.68, 72.87, 139.69, 103.82, -46.63],
+        mode="markers",
+        marker=dict(
+            size=28,
+            color="#FF5D6C",
+            opacity=0.15,
+            line=dict(width=0)
+        ),
+        hoverinfo="skip",
+        showlegend=False
+    ))
 
     threat_map.add_trace(go.Scattergeo(
         lat=[40.71, 51.50, 50.11, 19.07, 35.68, 1.35, -23.55],
@@ -178,6 +239,9 @@ with map_col:
 
     threat_map.update_geos(
         projection_type="natural earth",
+        projection_rotation=dict(lon=0, lat=0),
+center=dict(lat=15, lon=0),
+projection_scale=1.0,
         showland=True,
         landcolor="#1B2D42",
         showocean=True,
@@ -298,11 +362,80 @@ with clock_col:
         """)
 
     utc_clock()    
+# SECURITY OVERVIEW KPI CARDS
+def security_card(label, value, color, symbol, description):
+    st.html(f"""
+    <div style="
+        background:#111E30;
+        border:1px solid #2A405A;
+        border-bottom:3px solid {color};
+        border-radius:12px;
+        padding:18px;
+        min-height:145px;
+    ">
+        <div style="display:flex;
+            justify-content:space-between;
+            align-items:center;">
+            <span style="color:#94A3B8;
+                font-size:11px;font-weight:600;
+                letter-spacing:1px;">
+                {label}
+            </span>
+            <span style="font-size:22px;color:{color};">
+                {symbol}
+            </span>
+        </div>
+
+        <div style="color:{color};
+            font-size:42px;font-weight:800;
+            margin:8px 0;">
+            {value:02d}
+        </div>
+
+        <div style="color:#94A3B8;font-size:12px;">
+            {description}
+        </div>
+    </div>
+    """)
+
+
 col1, col2, col3, col4 = st.columns(4)
-col1.metric("Failed Login Attempts", sum(failures.values()))
-col2.metric("Suspicious IP Addresses", len(suspicious_ips))
-col3.metric("Critical Alerts", len(critical_ips))
-col4.metric("Successful Logins", sum(successes.values()))
+
+with col1:
+    security_card(
+        "FAILED LOGIN ATTEMPTS",
+        sum(failures.values()),
+        "#FF5D6C",
+        "⛔",
+        "Authentication failures"
+    )
+
+with col2:
+    security_card(
+        "SUSPICIOUS IP ADDRESSES",
+        len(suspicious_ips),
+        "#F5B942",
+        "◎",
+        "Detection threshold exceeded"
+    )
+
+with col3:
+    security_card(
+        "CRITICAL ALERTS",
+        len(critical_ips),
+        "#FF5D6C",
+        "⚠",
+        "Potential compromise"
+    )
+
+with col4:
+    security_card(
+        "SUCCESSFUL LOGINS",
+        sum(successes.values()),
+        "#31D7C0",
+        "✓",
+        "Accepted authentication"
+    )
 
 st.caption(f"Log source: {source_name} | Entries read: {len(lines)}")
 st.divider()
@@ -406,7 +539,9 @@ if failures:
         ),
     )
 
-    st.plotly_chart(fig, use_container_width=True)
+    chart_left, chart_right = st.columns(2)
+
+    chart_left.plotly_chart(fig, use_container_width=True)
     comparison = pd.DataFrame({
         "IP Address": sorted(set(failures) | set(successes)),
     })
@@ -431,14 +566,15 @@ if failures:
         paper_bgcolor="#0B1422",
         plot_bgcolor="#111E30",
         font=dict(color="#EAF3FF"),
-        height=350,
+        height=380,
+        title_font=dict(size=18, color="#EAF3FF"),
         margin=dict(l=20, r=20, t=60, b=30),
         legend_title_text="Authentication Type",
         xaxis=dict(showgrid=False, title="Source IP Address"),
         yaxis=dict(gridcolor="#263B52", title="Login Count"),
     )
 
-    st.plotly_chart(comparison_fig, use_container_width=True)
+    chart_right.plotly_chart(comparison_fig, use_container_width=True)
     st.subheader("Failed Login Summary")
     st.html(
         """
