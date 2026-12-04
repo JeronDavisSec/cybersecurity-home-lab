@@ -1,5 +1,5 @@
 ﻿import re
-from datetime import datetime
+from datetime import datetime, timezone
 import subprocess
 import sys
 from collections import Counter
@@ -8,6 +8,7 @@ import html
 
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 st.set_page_config(
@@ -140,6 +141,163 @@ for ip in suspicious_ips:
 
 high_ips = suspicious_ips - critical_ips
 
+# GLOBAL THREAT MONITORING
+st.subheader("🌐 Global Threat Monitoring")
+st.caption("Simulated global threat intelligence feed")
+
+map_col, clock_col = st.columns([3, 1])
+
+with map_col:
+    threat_map = go.Figure()
+
+    threat_map.add_trace(go.Scattergeo(
+        lat=[40.71, 51.50, 50.11, 19.07, 35.68, 1.35, -23.55],
+        lon=[-74.00, -0.12, 8.68, 72.87, 139.69, 103.82, -46.63],
+        text=[
+            "New York",
+            "London",
+            "Frankfurt",
+            "Mumbai",
+            "Tokyo",
+            "Singapore",
+            "Sao Paulo"
+        ],
+        mode="markers",
+        marker=dict(
+            size=11,
+            color="#FF5D6C",
+            opacity=0.85,
+            line=dict(width=1, color="#FF9BA5")
+        ),
+        hovertemplate=(
+            "%{text}<br>"
+            "Simulated Threat Activity"
+            "<extra></extra>"
+        )
+    ))
+
+    threat_map.update_geos(
+        projection_type="natural earth",
+        showland=True,
+        landcolor="#1B2D42",
+        showocean=True,
+        oceancolor="#0B1422",
+        showcountries=True,
+        countrycolor="#30465F",
+        coastlinecolor="#30465F",
+        showframe=False,
+        bgcolor="#0B1422"
+    )
+
+    threat_map.update_layout(
+        template="plotly_dark",
+        paper_bgcolor="#0B1422",
+        height=520,
+        margin=dict(l=0, r=0, t=0, b=0),
+        showlegend=False
+    )
+
+    st.plotly_chart(
+        threat_map,
+        use_container_width=True
+    )
+with clock_col:
+
+    @st.fragment(run_every="1s")
+    def utc_clock():
+        st.html("""
+    <div style="
+        background:#111E30;
+        border:1px solid #2A405A;
+        border-radius:12px;
+        padding:16px;
+        margin-top:10px;
+        font-size:14px;
+    ">
+        <div style="color:#94A3B8;
+            font-size:12px;letter-spacing:2px;
+            margin-bottom:14px;">
+            GLOBAL THREAT STATUS
+        </div>
+
+        <div style="color:#31D7C0;font-weight:700;">
+            ● DASHBOARD ACTIVE
+        </div>
+
+        <hr style="border:0;border-top:1px solid #2A405A;">
+
+        <div style="display:flex;justify-content:space-between;
+            margin-bottom:12px;">
+            <span style="color:#94A3B8;">Simulated locations</span>
+            <strong style="color:#E6EDF7;">07</strong>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;
+            margin-bottom:12px;">
+            <span style="color:#94A3B8;">Simulated hotspots</span>
+            <strong style="color:#FF5D6C;">07</strong>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;">
+            <span style="color:#94A3B8;">Detection engine</span>
+            <strong style="color:#31D7C0;">SSH / T1110</strong>
+        </div>
+
+        <hr style="border:0;border-top:1px solid #2A405A;">
+
+        <div style="color:#94A3B8;font-size:11px;
+            letter-spacing:1px;">
+            <span style="color:#31D7C0;">●</span>
+            SIMULATED THREAT FEED
+        </div>
+    </div>
+    """)
+        now = datetime.now(timezone.utc)
+        local_now = now.astimezone()
+
+        st.html(f"""
+        <div style="
+            background:#111E30;
+            border:1px solid #2A405A;
+            border-radius:12px;
+            padding:22px 12px;
+            text-align:center;
+        ">
+            <div style="color:#94A3B8;
+                font-size:12px;letter-spacing:3px;">
+                UTC / SYSTEM TIME
+            </div>
+
+            <div style="color:#31D7C0;
+                font-size:36px;font-weight:700;
+                font-family:monospace;">
+                {now.strftime('%H:%M:%S')}
+            </div>
+
+            <div style="color:#E6EDF7;font-size:13px;">
+                {now.strftime('%d %b %Y').upper()}
+            </div>
+                        <hr style="border:0;border-top:1px solid #2A405A;
+                margin:16px 0;">
+
+            <div style="color:#94A3B8;
+                font-size:11px;letter-spacing:2px;">
+                LOCAL TIME / {local_now.strftime('%Z')}
+            </div>
+
+            <div style="color:#E6EDF7;
+                font-size:24px;font-weight:700;
+                font-family:monospace;">
+                {local_now.strftime('%I:%M:%S %p')}
+            </div>
+
+            <div style="color:#94A3B8;font-size:12px;">
+                {local_now.strftime('%d %b %Y').upper()}
+            </div>
+        </div>
+        """)
+
+    utc_clock()    
 col1, col2, col3, col4 = st.columns(4)
 col1.metric("Failed Login Attempts", sum(failures.values()))
 col2.metric("Suspicious IP Addresses", len(suspicious_ips))
