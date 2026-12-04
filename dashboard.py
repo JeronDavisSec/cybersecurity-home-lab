@@ -4,8 +4,10 @@ import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+import html 
 
 import pandas as pd
+import plotly.express as px
 import streamlit as st
 
 st.set_page_config(
@@ -74,10 +76,32 @@ previous_month = None
 for line in lines:
     failed = FAILED_PATTERN.search(line)
     success = SUCCESS_PATTERN.search(line)
+    
+    timestamp_match = TIMESTAMP_PATTERN.search(line)
+    timestamp = None
+    if timestamp_match:
+        try:
+            timestamp = datetime.strptime(
+                f"{timestamp_match.group(1)} {current_year}",
+                "%b %d %H:%M:%S %Y",
+            )
+            if previous_month is not None and timestamp.month < previous_month:
+                current_year += 1
+                timestamp = datetime.strptime(
+                    f"{timestamp_match.group(1)} {current_year}",
+                    "%b %d %H:%M:%S %Y",
+                )
+            previous_month = timestamp.month
+        except ValueError:
+            timestamp = None
 
     if failed:
         user, ip = failed.groups()
         failures[ip] += 1
+        
+        if timestamp is not None:
+            failure_times.setdefault(ip, []).append(timestamp)
+
         events.append({
             "Event": "Failed login",
             "Username": user,
@@ -87,6 +111,10 @@ for line in lines:
     elif success:
         user, ip = success.groups()
         successes[ip] += 1
+        
+        if timestamp is not None:
+            success_times.setdefault(ip, []).append((user, timestamp))
+
         events.append({
             "Event": "Successful login",
             "Username": user,
@@ -97,7 +125,20 @@ for line in lines:
 suspicious_ips = {
     ip for ip, count in failures.items() if count >= threshold
 }
-critical_ips = suspicious_ips.intersection(successes)
+
+critical_ips = set()
+
+for ip in suspicious_ips:
+    ip_failure_times = failure_times.get(ip, [])
+    ip_success_times = success_times.get(ip, [])
+
+    if ip_failure_times and ip_success_times:
+        latest_failure = max(ip_failure_times)
+
+        if any(timestamp > latest_failure for _, timestamp in ip_success_times):
+            critical_ips.add(ip)
+
+high_ips = suspicious_ips - critical_ips
 
 col1, col2, col3, col4 = st.columns(4)
 col1.metric("Failed Login Attempts", sum(failures.values()))
@@ -166,21 +207,236 @@ st.header("📊 Authentication Activity")
 
 if failures:
     activity = pd.DataFrame(
-        [{"IP Address": ip, "Failed Attempts": count}
-         for ip, count in failures.most_common()]
+        [
+            {"IP Address": ip, "Failed Attempts": count}
+            for ip, count in failures.most_common()
+        ]
     )
-    st.bar_chart(activity.set_index("IP Address"))
 
+    fig = px.bar(
+        activity,
+        x="IP Address",
+        y="Failed Attempts",
+        title="SSH Failed Authentication Attempts",
+        color_discrete_sequence=["#FF5D6C"],
+        template="plotly_dark",
+    )
+
+    fig.update_layout(
+        paper_bgcolor="#0B1422",
+        plot_bgcolor="#111E30",
+        font=dict(color="#EAF3FF"),
+        title_font=dict(size=18, color="#EAF3FF"),
+        xaxis=dict(
+            showgrid=False,
+            title="Source IP Address",
+        ),
+        yaxis=dict(
+            gridcolor="#263B52",
+            title="Failed Attempts",
+        ),
+        margin=dict(l=20, r=20, t=60, b=30),
+        height=380,
+    )
+
+    fig.update_traces(
+        marker_line_color="#FF8994",
+        marker_line_width=1,
+        hovertemplate=(
+            "IP Address: %{x}<br>"
+            "Failed Attempts: %{y}<extra></extra>"
+        ),
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+    comparison = pd.DataFrame({
+        "IP Address": sorted(set(failures) | set(successes)),
+    })
+
+    comparison["Failed Logins"] = comparison["IP Address"].map(failures).fillna(0)
+    comparison["Successful Logins"] = comparison["IP Address"].map(successes).fillna(0)
+
+    comparison_fig = px.bar(
+        comparison,
+        x="IP Address",
+        y=["Failed Logins", "Successful Logins"],
+        barmode="group",
+        title="Failed vs. Successful Logins",
+        color_discrete_map={
+            "Failed Logins": "#FF5D6C",
+            "Successful Logins": "#31D7C0",
+        },
+        template="plotly_dark",
+    )
+
+    comparison_fig.update_layout(
+        paper_bgcolor="#0B1422",
+        plot_bgcolor="#111E30",
+        font=dict(color="#EAF3FF"),
+        height=350,
+        margin=dict(l=20, r=20, t=60, b=30),
+        legend_title_text="Authentication Type",
+        xaxis=dict(showgrid=False, title="Source IP Address"),
+        yaxis=dict(gridcolor="#263B52", title="Login Count"),
+    )
+
+    st.plotly_chart(comparison_fig, use_container_width=True)
     st.subheader("Failed Login Summary")
-    st.dataframe(activity, use_container_width=True, hide_index=True)
+    st.html(
+        """
+        <style>
+        .login-summary {
+            width: 100%;
+            border-collapse: collapse;
+            background: #0B1422;
+            color: #EAF3FF;
+            border: 1px solid #263B52;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        .login-summary th {
+            background: #111E30;
+            color: #9CB1C8;
+            text-align: left;
+            padding: 10px 14px;
+            font-size: 12px;
+        }
+        .login-summary td {
+            padding: 10px 14px;
+            border-top: 1px solid #263B52;
+            font-size: 13px;
+        }
+        .login-summary td:last-child {
+            color: #FF5D6C;
+            font-weight: bold;
+        }
+        </style>
+        """
+        + activity.to_html(index=False, classes="login-summary", border=0)
+    )
+
 else:
     st.info("No failed login events were detected.")
 
-st.subheader("Authentication Events")
+st.subheader("Recent Authentication Activity")
+
 if events:
-    st.dataframe(pd.DataFrame(events), use_container_width=True, hide_index=True)
+    recent_events = events[-5:][::-1]
+    activity_rows = []
+
+    for event in recent_events:
+        log_entry = str(event.get("Log Entry", "")).lower()
+
+        event_status = str(next(
+            (
+                event.get(key)
+                for key in ("Event", "Status", "Event Type", "Action", "Result")
+                if event.get(key)
+            ),
+            "",
+        )).upper()
+
+        is_failed = (
+            "FAIL" in event_status
+            or "FAILED" in log_entry
+            or "INVALID USER" in log_entry
+        )
+
+        status = "FAILED" if is_failed else "SUCCESS"
+        status_color = "#FF5D6C" if is_failed else "#31D7C0"
+
+        username = html.escape(str(event.get("Username", "Unknown")))
+        ip = html.escape(str(event.get("IP Address", "Unknown")))
+
+        activity_rows.append(f"""
+        <div style="
+            display:flex;
+            justify-content:space-between;
+            align-items:center;
+            padding:10px 14px;
+            border-bottom:1px solid #263B52;
+            gap:12px;
+        ">
+            <span style="
+                color:{status_color};
+                font-weight:700;
+                min-width:85px;
+                font-size:12px;
+            ">{status}</span>
+
+            <span style="
+                color:#EAF3FF;
+                flex:1;
+                font-size:13px;
+            ">{username}</span>
+
+            <span style="
+                color:#9CB1C8;
+                font-family:monospace;
+                font-size:12px;
+            ">{ip}</span>
+        </div>
+        """)
+
+    st.html(
+        """
+        <div style="
+            background:#0B1422;
+            border:1px solid #263B52;
+            border-radius:10px;
+            overflow:hidden;
+        ">
+        """ + "".join(activity_rows) + "</div>",
+    )
+
 else:
-    st.info("No recognized SSH authentication events were found.")
+    st.info("No authentication events found.")
+
+st.divider()
+st.header("🔎 Incident Investigation")
+
+if suspicious_ips:
+    selected_ip = st.selectbox(
+        "Select an IP address to investigate",
+        sorted(suspicious_ips),
+    )
+
+    ip_events = [
+        event for event in events
+        if event["IP Address"] == selected_ip
+    ]
+
+    failed_count = failures.get(selected_ip, 0)
+    successful_count = successes.get(selected_ip, 0)
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric("Failed Logins", failed_count)
+    col2.metric("Successful Logins", successful_count)
+    col3.metric("Severity", "CRITICAL" if selected_ip in critical_ips else "HIGH")
+
+    usernames = sorted({
+        event["Username"] for event in ip_events
+    })
+
+    st.subheader("Targeted User Accounts")
+    st.write(", ".join(usernames) if usernames else "No usernames identified.")
+
+    st.subheader("Attack Classification")
+    st.write("MITRE ATT&CK: T1110 — Brute Force")
+
+    with st.expander("📋 Authentication Event History", expanded=False):
+        st.caption("Expand to review the full authentication log.")
+
+        st.dataframe(
+            pd.DataFrame(ip_events),
+            use_container_width=True,
+            hide_index=True,
+            height=250,
+        )
+
+else:
+    st.info("No suspicious IP addresses are currently available for investigation.")
 
 st.caption("JeronDavisSec | Cybersecurity Home Lab | Defensive log analysis")
 
